@@ -7,6 +7,7 @@ import ai.pleos.playground.vehicle.constant.area.SeatValue
 import ai.pleos.playground.vehicle.constant.unit.TemperatureUnit
 import ai.pleos.playground.vehicle.listener.HvacSeatTemperatureListener
 import ai.pleos.playground.vehicle.listener.HvacTemperatureListener
+import ai.pleos.playground.vehicle.listener.SeatOccupancyListener
 import android.car.VehicleGear
 import android.content.Context
 import android.os.Handler
@@ -78,7 +79,7 @@ class VehicleAdapter(context: Context) : CarPort {
         }
     }
 
-    /** 지금 실내 온도(설정값이 아니라 실제 온도). 여름 과열 판단에 쓴다. */
+    /** 지금 실내 온도(설정값이 아니라 실제 온도). 자동 하강을 어디서 멈출지 정할 때 쓴다. */
     private val nowListeners: Map<Seat, HvacTemperatureListener> = TEMP_SEATS.associateWith { seat ->
         object : HvacTemperatureListener {
             override fun onHvacTemperatureUpdated(value: Float?) {
@@ -88,13 +89,21 @@ class VehicleAdapter(context: Context) : CarPort {
         }
     }
 
+    /** 자리에 사람이 앉았는지. 차가 지원한다고 알려 준 자리만 구독한다. */
+    private val occupancyListeners: Map<Seat, SeatOccupancyListener> = HEAT_SEATS.associateWith { seat ->
+        object : SeatOccupancyListener {
+            override fun onSeatOccupancyUpdated(occupied: Boolean?) {
+                Log.i(TAG, "착석 콜백 ${seat.label} = $occupied")
+                if (occupied != null) post { sink?.onOccupancy(seat, occupied) }
+            }
+            override fun onFailed(e: Exception) = post { log(false, "${seat.label} 착석 콜백 실패: ${e.msg()}") }
+        }
+    }
+
     private val registeredHeat = mutableSetOf<Seat>()
     private val registeredTemp = mutableSetOf<Seat>()
     private val registeredNow = mutableSetOf<Seat>()
-
-    /** SDK 스레드에서만 만진다. 차가 알려 준 통풍 최대 단계(자리별)와 에어컨을 켤 수 있는 구역. */
-    private var ventMax: Map<Seat, Int> = emptyMap()
-    private var acAreas: List<SeatArea> = emptyList()
+    private val registeredOccupancy = mutableSetOf<Seat>()
 
     override fun start(sink: CarSink) {
         this.sink = sink
@@ -146,31 +155,35 @@ class VehicleAdapter(context: Context) : CarPort {
                 registeredNow += seat
             }
         }
-        call("Seat.checkSeatVentilationCapabilities") {
-            v.getSeat().checkSeatVentilationCapabilities(
-                { bounds: Map<SeatArea, AreaBounds<Int>> ->
-                    val m = bounds.mapNotNull { (area, b) -> area.values.firstOrNull()?.toSeat()?.let { s -> b.maxValue?.let { s to it } } }.toMap()
-                    sdk.post { ventMax = m }
-                    log(true, "통풍 범위: " + m.entries.joinToString { "${it.key.label} 0~${it.value}" })
-                },
-                { e: Exception -> post { log(false, "checkSeatVentilationCapabilities 실패: ${e.msg()}") } },
-            )
-        }
-        call("HVAC.checkHvacAcCapabilities") {
-            v.getHVAC().checkHvacAcCapabilities(
-                { areas: List<SeatArea> -> sdk.post { acAreas = areas }; log(true, "에어컨 구역 ${areas.size}곳") },
-                { e: Exception -> post { log(false, "checkHvacAcCapabilities 실패: ${e.msg()}") } },
+        call("Seat.checkSeatOccupancyCapabilities") {
+            v.getSeat().checkSeatOccupancyCapabilities(
+                { areas: List<SeatArea> -> sdk.post { onOccupancySeats(areas.mapNotNull { it.values.firstOrNull()?.toSeat() }) } },
+                { e: Exception -> post { log(false, "checkSeatOccupancyCapabilities 실패: ${e.msg()}") } },
             )
         }
         readOnSdk()
     }
 
-    /** 지금 값을 한 번 읽는다(get 계열). */
-    override fun refresh() {
-        gearReader.refresh()
-        sdk.post { readOnSdk() }
+    /** 착석 감지를 지원하는 자리만 구독하고 지금 값을 한 번 읽는다. SDK 스레드에서 부른다. */
+    private fun onOccupancySeats(seats: List<Seat>) {
+        val v = vehicle ?: return
+        log(seats.isNotEmpty(), if (seats.isEmpty()) "착석 감지 자리 없음" else "착석 감지 자리: " + seats.joinToString { it.label })
+        for (seat in seats) {
+            call("Seat.registerSeatOccupancy(${seat.label})") {
+                v.getSeat().registerSeatOccupancy(seat.area(), occupancyListeners.getValue(seat))
+                registeredOccupancy += seat
+            }
+            call("Seat.getCurrentSeatOccupancy(${seat.label})") {
+                v.getSeat().getCurrentSeatOccupancy(
+                    seat.area(),
+                    { occupied: Boolean? -> log(true, "getCurrentSeatOccupancy(${seat.label}) → $occupied"); if (occupied != null) post { sink?.onOccupancy(seat, occupied) } },
+                    { e: Exception -> post { log(false, "getCurrentSeatOccupancy(${seat.label}) 실패: ${e.msg()}") } },
+                )
+            }
+        }
     }
 
+    /** 지금 값을 한 번 읽는다(get 계열). */
     private fun readOnSdk() {
         val v = vehicle ?: return
         for (seat in HEAT_SEATS) {
@@ -229,30 +242,6 @@ class VehicleAdapter(context: Context) : CarPort {
         }
     }
 
-    /** 여름 과열: 그 자리 통풍을 차가 허락하는 최대 단계로, 에어컨을 켤 수 있는 구역은 모두 켠다. 없는 기능은 건너뛰고 기록만 남긴다. */
-    override fun startCooling(seat: Seat) {
-        sdk.post {
-            val v = vehicle ?: return@post
-            val vent = ventMax[seat]
-            if (vent == null || vent <= 0) log(false, "${seat.label} 통풍 시트 없음 · 통풍은 건너뜀")
-            else call("Seat.setHvacSeatVentilation(${seat.label}, $vent)") {
-                v.getSeat().setHvacSeatVentilation(
-                    seat.area(), vent,
-                    { _: SeatArea?, value: Int? -> log(true, "setHvacSeatVentilation(${seat.label}) → $value") },
-                    { e: Exception -> log(false, "setHvacSeatVentilation(${seat.label}, $vent) 실패: ${e.msg()}") },
-                )
-            }
-            if (acAreas.isEmpty()) log(false, "에어컨 구역을 차가 알려 주지 않음 · 에어컨은 건너뜀")
-            for (area in acAreas) call("HVAC.setHvacAc(on)") {
-                v.getHVAC().setHvacAc(
-                    area, true,
-                    { _: SeatArea?, on: Boolean? -> log(true, "setHvacAc → $on") },
-                    { e: Exception -> log(false, "setHvacAc 실패: ${e.msg()}") },
-                )
-            }
-        }
-    }
-
     override fun release() {
         if (!started) return
         started = false
@@ -269,7 +258,10 @@ class VehicleAdapter(context: Context) : CarPort {
             for (seat in registeredNow) call("HVAC.unregisterHvacTemperatureCurrent") {
                 v.getHVAC().unregisterHvacTemperatureCurrent(seat.area(), nowListeners.getValue(seat))
             }
-            registeredHeat.clear(); registeredTemp.clear(); registeredNow.clear()
+            for (seat in registeredOccupancy) call("Seat.unregisterSeatOccupancy") {
+                v.getSeat().unregisterSeatOccupancy(seat.area(), occupancyListeners.getValue(seat))
+            }
+            registeredHeat.clear(); registeredTemp.clear(); registeredNow.clear(); registeredOccupancy.clear()
             call("Vehicle.release") { v.release() }
             vehicle = null
         }

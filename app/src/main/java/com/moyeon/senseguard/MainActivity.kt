@@ -27,10 +27,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-        // 시연·캡처용: adb shell am start ... --es tab DEMO [--ez scenario true]
-        val tab = runCatching { Tab.valueOf(intent.getStringExtra("tab") ?: "") }.getOrDefault(Tab.DASHBOARD)
-        // 시나리오는 실제 SDK 쓰기를 내므로, release 에서는 다른 앱이 인텐트로 켜지 못하게 디버그 빌드에서만 받는다.
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("scenario", false)) vm.startScenario()
+        // 캡처용: adb shell am start ... --es tab HOME|RULES|LOG
+        val tab = runCatching { Tab.valueOf(intent.getStringExtra("tab") ?: "") }.getOrDefault(Tab.HOME)
         setContent {
             SenseGuardTheme { SenseGuardApp(vm, tab) }
         }

@@ -43,10 +43,6 @@ class PleosVoice(context: Context) : AlertSound {
         }
     }
 
-    override fun warning() {
-        runCatching { tone?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900) }
-    }
-
     private fun wait(text: String) {
         waiting += text
         // 초기화가 10초 안에 안 끝나면 기다리던 말은 삐 소리로 대신한다.

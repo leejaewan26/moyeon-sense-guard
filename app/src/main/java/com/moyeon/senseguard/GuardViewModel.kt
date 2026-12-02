@@ -22,15 +22,9 @@ class GuardViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runtime.state.collect { ui = it } }
     }
 
-    fun startScenario() = runtime.startScenario()
-    fun stopScenario() = runtime.stopScenario()
-    fun setSpeed(s: Int) = runtime.setSpeed(s)
     fun saveProfile(p: GuardProfile) = runtime.saveProfile(p)
     fun requestOverride() = runtime.requestOverride()
     fun rearm(item: ItemKey) = runtime.rearm(item)
     fun restoreOnExit() = runtime.restoreOnExit()
     fun dismissAlert() = runtime.dismissAlert()
-    fun driverCheckWheelchair() = runtime.driverCheckWheelchair()
-    fun driverNewPassenger() = runtime.driverNewPassenger()
-    fun driverDismissAlert() = runtime.driverDismissAlert()
 }

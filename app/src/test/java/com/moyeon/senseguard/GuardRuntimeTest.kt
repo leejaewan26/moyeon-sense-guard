@@ -4,10 +4,11 @@ import com.moyeon.senseguard.engine.AlertMode
 import com.moyeon.senseguard.engine.Gear
 import com.moyeon.senseguard.engine.GuardProfile
 import com.moyeon.senseguard.engine.ItemKey
+import com.moyeon.senseguard.engine.Person
 import com.moyeon.senseguard.engine.Seat
+import com.moyeon.senseguard.engine.SeatRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,16 +27,12 @@ class GuardRuntimeTest {
         override val connected = true
         override val seatHeatBounds: Map<Seat, IntRange> = emptyMap()
         override fun start(sink: CarSink) { this.sink = sink }
-        override fun refresh() {}
         override fun setSeatHeat(seat: Seat, level: Int, onResult: (Boolean) -> Unit) {
             writes += ItemKey.heat(seat) to level.toFloat(); onResult(true)
         }
         override fun setCabinTemp(seat: Seat, celsius: Float, onResult: (Boolean) -> Unit) {
             writes += ItemKey.temp(seat) to celsius; onResult(true)
         }
-        /** 통풍·에어컨을 켜라고 한 자리 순서대로. */
-        val cooled = mutableListOf<Seat>()
-        override fun startCooling(seat: Seat) { cooled += seat }
         override fun release() {}
     }
 
@@ -48,14 +45,12 @@ class GuardRuntimeTest {
     private class CountingSound : AlertSound {
         /** 말한 문장 순서대로. */
         val spoken = mutableListOf<String>()
-        var warnings = 0
         override fun speak(text: String) { spoken += text }
-        override fun warning() { warnings++ }
     }
 
     private val lowered2 = "운전석 열선을 2단으로 낮췄어요. 내 설정이에요."
 
-    private class MemRepo(var saved: GuardProfile = GuardProfile()) : ProfileRepo {
+    private class MemRepo(var saved: GuardProfile) : ProfileRepo {
         var saves = 0
         override fun load() = saved
         override fun save(p: GuardProfile) { saved = p; saves++ }
@@ -65,7 +60,20 @@ class GuardRuntimeTest {
     private val clock = FakeClock()
     private val sound = CountingSound()
 
-    private fun runtime(profile: GuardProfile = GuardProfile(), car: FakeCar = this.car): Pair<GuardRuntime, MemRepo> {
+    /** 한 사람이 한 자리에만 앉은 프로필. 자리 하나의 동작을 볼 때 쓴다. */
+    private fun only(
+        seat: Seat = Seat.DRIVER, max: Int = 2, floor: Int = 1, minutes: Int = 10, temp: Float = 26f,
+        alert: AlertMode = AlertMode.LIGHT_TEXT,
+    ) = seated(seat to SeatRule(true, max, floor, minutes), temp = temp, alert = alert)
+
+    /** 자리마다 다른 사람이 앉은 프로필. */
+    private fun seated(vararg rules: Pair<Seat, SeatRule>, temp: Float = 26f, alert: AlertMode = AlertMode.LIGHT_TEXT) = GuardProfile(
+        people = rules.map { (seat, rule) -> Person(seat.name, seat.label, rule) },
+        sitting = rules.associate { (seat, _) -> seat to seat.name },
+        cabinTempMaxC = temp, alertMode = alert,
+    )
+
+    private fun runtime(profile: GuardProfile = only(), car: FakeCar = this.car): Pair<GuardRuntime, MemRepo> {
         val repo = MemRepo(profile)
         val rt = GuardRuntime(car, clock, sound, repo)
         rt.start()
@@ -83,7 +91,7 @@ class GuardRuntimeTest {
 
     @Test
     fun `내 자리 열선이 켜진 채 자동 하강 시간이 지나면 tick 이 한 단 내린다`() {
-        val (rt, _) = runtime(GuardProfile(autoStepDownMinutes = 10))
+        val (rt, _) = runtime(only(minutes = 10))
         car.sink.onGear(Gear.D)
         car.sink.onValue(driverHeat, 2f)
         clock.advance(9 * min)
@@ -97,36 +105,22 @@ class GuardRuntimeTest {
     @Test
     fun `주행 중에는 프로필이 저장되지 않고 P단에서는 저장소에 저장된다`() {
         val (rt, repo) = runtime()
-        val stricter = GuardProfile(maxHeatLevel = 1)
+        val stricter = only(max = 1)
         car.sink.onGear(Gear.D)
         rt.saveProfile(stricter)
         assertEquals(0, repo.saves)
-        assertEquals(2, rt.state.value.profile.maxHeatLevel)
+        assertEquals(2, rt.state.value.profile.rule(Seat.DRIVER).maxHeatLevel)
 
         car.sink.onGear(Gear.P)
         rt.saveProfile(stricter)
         assertEquals(1, repo.saves)
-        assertEquals(1, repo.saved.maxHeatLevel)
-        assertEquals(1, rt.state.value.profile.maxHeatLevel)
-    }
-
-    @Test
-    fun `시나리오 재생 중 들어온 실제 기어는 재생 화면에 안 섞이고 재생이 끝나면 반영된다`() {
-        val (rt, _) = runtime()
-        car.sink.onGear(Gear.P)
-        rt.startScenario()
-        car.sink.onGear(Gear.D)
-        assertNotEquals(Gear.D, rt.state.value.gear)
-        assertNotNull(rt.state.value.scenario)
-
-        rt.stopScenario()
-        assertEquals(Gear.D, rt.state.value.gear)
-        assertEquals(null, rt.state.value.scenario)
+        assertEquals(1, repo.saved.rule(Seat.DRIVER).maxHeatLevel)
+        assertEquals(1, rt.state.value.profile.rule(Seat.DRIVER).maxHeatLevel)
     }
 
     @Test
     fun `소리 알림 프로필은 깎을 때 그 문장을 한 번 말하고 같은 글을 자막으로 띄운다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND))
+        val (rt, _) = runtime(only(alert = AlertMode.SOUND))
         car.sink.onGear(Gear.D)
         car.sink.onValue(driverHeat, 3f)
         assertEquals(listOf(lowered2), sound.spoken)
@@ -138,7 +132,7 @@ class GuardRuntimeTest {
 
     @Test
     fun `빛·글자 알림 프로필은 깎아도 말하지 않고 자막만 띄운다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.LIGHT_TEXT))
+        val (rt, _) = runtime(only(alert = AlertMode.LIGHT_TEXT))
         car.sink.onGear(Gear.D)
         car.sink.onValue(driverHeat, 3f)
         assertTrue(sound.spoken.isEmpty())
@@ -148,7 +142,7 @@ class GuardRuntimeTest {
 
     @Test
     fun `30초 안에 같은 깎음이 또 일어나면 자막만 내고 30초가 지나면 다시 말한다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND))
+        val (rt, _) = runtime(only(alert = AlertMode.SOUND))
         car.sink.onGear(Gear.D)
         car.sink.onValue(driverHeat, 3f)
         clock.advance(10_000)
@@ -164,7 +158,7 @@ class GuardRuntimeTest {
 
     @Test
     fun `자동 하강 때도 왜 낮췄는지 말한다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND, autoStepDownMinutes = 10))
+        val (rt, _) = runtime(only(alert = AlertMode.SOUND, minutes = 10))
         car.sink.onGear(Gear.D)
         car.sink.onValue(driverHeat, 2f)
         clock.advance(10 * min)
@@ -174,7 +168,7 @@ class GuardRuntimeTest {
 
     @Test
     fun `가드가 멈추면 말하고 다시 켜면 다시 켰다고 말한다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND))
+        val (rt, _) = runtime(only(alert = AlertMode.SOUND))
         car.sink.onGear(Gear.D)
         repeat(3) {
             car.sink.onValue(driverHeat, 3f)
@@ -185,15 +179,6 @@ class GuardRuntimeTest {
 
         rt.rearm(driverHeat)
         assertEquals("운전석 열선 가드를 다시 켰어요.", sound.spoken.last())
-    }
-
-    @Test
-    fun `다른 자리 제안은 소리 프로필이어도 말하지 않고 자막만 띄운다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND))
-        car.sink.onGear(Gear.D)
-        car.sink.onValue(ItemKey.heat(Seat.FRONT_PASSENGER), 3f)
-        assertTrue(sound.spoken.isEmpty())
-        assertEquals("조수석 열선은 2단 이하를 권해요. 내 자리가 아니라 바꾸지 않았어요.", rt.state.value.alert?.detail)
     }
 
     @Test
@@ -252,19 +237,6 @@ class GuardRuntimeTest {
     }
 
     @Test
-    fun `시나리오 재생 중에는 시험 입력을 받지 않는다`() {
-        val (rt, _) = runtime()
-        car.sink.onGear(Gear.D)
-        rt.startScenario()
-        rt.onTestInput(gear = null, seat = "driver", kind = "heat", value = "3")
-
-        assertTrue(car.writes.isEmpty())
-        val first = rt.state.value.sdkLogs.first()
-        assertFalse(first.ok)
-        assertTrue(first.text, first.text.startsWith("시험 입력 거절") && "시나리오" in first.text)
-    }
-
-    @Test
     fun `가드가 꺼져 있으면 시험 입력을 거절하고 이유를 남긴다`() {
         val (rt, _) = runtime()
         rt.stop()
@@ -293,18 +265,12 @@ class GuardRuntimeTest {
     }
 
     @Test
-    fun `지금 실내가 41도를 넘으면 경고를 띄우고 내 자리 통풍과 에어컨을 한 번만 켠다`() {
-        val (rt, _) = runtime(GuardProfile(alertMode = AlertMode.SOUND))
-        car.sink.onValue(ItemKey.now(Seat.DRIVER), 30f)
-        assertTrue(car.cooled.isEmpty())
-        car.sink.onValue(ItemKey.now(Seat.DRIVER), 48f)
-        assertEquals(listOf(Seat.DRIVER), car.cooled)
-        val alert = rt.state.value.alert
-        assertNotNull(alert)
-        assertTrue(alert!!.warning)
-        assertEquals("실내가 48도예요. 좌석이 뜨거울 수 있어요. 운전석 통풍과 에어컨을 켰어요.", sound.spoken.single())
-        car.sink.onValue(ItemKey.now(Seat.DRIVER), 50f)
-        assertEquals(1, car.cooled.size)
-        assertTrue(car.writes.isEmpty())
+    fun `자리에 앉았다는 신호가 오면 화면 상태에 그 자리가 남는다`() {
+        val (rt, _) = runtime()
+        assertTrue(rt.state.value.occupied.isEmpty())
+        car.sink.onOccupancy(Seat.FRONT_PASSENGER, true)
+        car.sink.onOccupancy(Seat.REAR_LEFT, false)
+        assertEquals(mapOf(Seat.FRONT_PASSENGER to true, Seat.REAR_LEFT to false), rt.state.value.occupied)
     }
+
 }
