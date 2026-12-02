@@ -21,21 +21,6 @@ data class AlertBanner(
     val spoken: Boolean,
 )
 
-data class ScenarioUi(
-    val elapsedSec: Int,
-    val totalSec: Int,
-    val caption: String,
-    val baselineLevel: Int,
-    val baselineHeldMin: Int,
-    val finished: Boolean,
-)
-
-data class DriverUi(
-    val wheelchairChecked: Boolean = false,
-    val checkRecords: List<Long> = emptyList(),
-    val dBeforeCheckAt: Long? = null,
-)
-
 data class UiState(
     val profile: GuardProfile = GuardProfile(),
     val gear: Gear = Gear.UNKNOWN,
@@ -45,17 +30,18 @@ data class UiState(
     val values: Map<ItemKey, Float> = emptyMap(),
     val halted: List<ItemKey> = emptyList(),
     val events: List<GuardEvent> = emptyList(),
-    val stepDownRemainingSec: Int? = null,
+    /** 자동 하강까지 남은 초(지금 재고 있는 자리만). */
+    val stepDownRemainingSec: Map<Seat, Int> = emptyMap(),
     val alert: AlertBanner? = null,
     val sdkConnected: Boolean = false,
     val sdkLogs: List<SdkLog> = emptyList(),
     val heatBounds: Map<Seat, IntRange> = emptyMap(),
-    val scenario: ScenarioUi? = null,
-    val speed: Int = 30,
-    val driver: DriverUi = DriverUi(),
-    val nowMs: Long = 0,
-    /** 시나리오 중 이벤트 시각을 "시연 +mm:ss" 로 보여 주기 위한 기준. 재생 중이 아니면 null. */
-    val scenarioStartMs: Long? = null,
+    /** 실내가 따뜻해서 멈춤 단계 없이 꺼질 때까지 내리는 중인가. */
+    val cabinWarm: Boolean = false,
+    /** 가드가 따뜻해서 끈 자리. 다시 추워지면 멈춤 단계로 켠다. */
+    val willReheat: Set<Seat> = emptySet(),
+    /** 자리에 사람이 앉았는지. 차가 알려 준 자리만 들어 있다. */
+    val occupied: Map<Seat, Boolean> = emptyMap(),
     /** 마지막 시험 입력 한 줄(«시험 입력 · 실제 차 신호 아님 · …»). 들어온 적 없으면 null. */
     val testInput: String? = null,
 )

@@ -1,10 +1,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- 방패 -->
-    <path android:fillColor="#FF4FC3F7"
-        android:pathData="M54,24 L78,33 L78,52 C78,68 67,79 54,84 C41,79 30,68 30,52 L30,33 Z"/>
-    <!-- 열선 물결 -->
-    <path android:strokeColor="#FF10141A" android:strokeWidth="4" android:strokeLineCap="round"
-        android:pathData="M44,46 C40,52 48,56 44,62 M54,46 C50,52 58,56 54,62 M64,46 C60,52 68,56 64,62"/>
+    <!-- 로고(120 기준)를 0.62배로 줄여 가운데에 둔다. 안전 영역 66dp 안에 들어간다. -->
+    <group android:scaleX="0.62" android:scaleY="0.62" android:translateX="16.8" android:translateY="16.8">
+        <group android:translateX="0.5" android:translateY="-5.5">
+            <path android:fillColor="#FF0B0F14"
+                android:pathData="M 27,22 H 97 C 97,29 92,35 84,35 H 36 V 59 C 36,75 45,86 59,94 L 65,97 L 57,109 C 36,99 22,83 22,60 V 28 C 22,24.7 23.8,22 27,22 Z"/>
+            <path android:fillColor="#FFFF8A5B"
+                android:pathData="M 56,43 H 69 C 69,53 66,59 60,66 C 55,72 54,77 55,82 C 47,78 43,72 46,64 C 48,57 56,52 56,43 Z M 83,43 H 96 C 95,58 90,67 81,77 C 73,86 69,90 67,96 L 58,90 C 58,82 62,75 71,65 C 79,57 82,50 83,43 Z"/>
+        </group>
+    </group>
 </vector>

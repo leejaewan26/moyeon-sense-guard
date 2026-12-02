@@ -12,7 +12,6 @@ import org.junit.Test
 class VoiceRuleTest {
 
     private val driverHeat = ItemKey.heat(Seat.DRIVER)
-    private val passengerHeat = ItemKey.heat(Seat.FRONT_PASSENGER)
     private val passengerTemp = ItemKey.temp(Seat.FRONT_PASSENGER)
 
     @Test
@@ -23,20 +22,19 @@ class VoiceRuleTest {
     }
 
     @Test
-    fun `자동 하강·가드 멈춤·다시 켜짐은 말할 일이고 다른 자리 제안은 자막만이다`() {
+    fun `자동 하강·가드 멈춤·다시 켜짐은 말할 일이다`() {
         assertEquals(Notice("운전석 열선을 1단으로 낮췄어요. 10분이 지나 한 단 내렸어요.", true), Notices.steppedDown(driverHeat, 1f, 10))
+        assertEquals(Notice("운전석 열선을 껐어요. 5분이 지나 한 단 내렸어요.", true), Notices.steppedDown(driverHeat, 0f, 5))
+        assertEquals(Notice("실내가 다시 추워져서 운전석 열선을 1단으로 켰어요.", true), Notices.reheated(driverHeat, 1f))
         assertEquals(Notice("운전석 열선 가드가 멈췄어요. 누군가 계속 올리고 있어요.", true), Notices.halted(driverHeat))
         assertEquals(Notice("운전석 열선 가드를 다시 켰어요.", true), Notices.rearmed(driverHeat))
-        assertEquals(Notice("조수석 열선은 2단 이하를 권해요. 내 자리가 아니라 바꾸지 않았어요.", false), Notices.suggested(passengerHeat, 2f))
-        assertEquals("조수석 실내 온도는 26도 이하를 권해요. 내 자리가 아니라 바꾸지 않았어요.", Notices.suggested(passengerTemp, 26f).text)
     }
 
     @Test
-    fun `소리 프로필은 말할 일을 말하고 빛·글자 프로필과 제안은 자막만 낸다`() {
+    fun `말로 알림 프로필은 말하고 화면으로만 프로필은 자막만 낸다`() {
         val mine = Notices.lowered(driverHeat, 2f)
         assertTrue(VoiceRule().shouldSpeak(mine, AlertMode.SOUND, 0))
         assertFalse(VoiceRule().shouldSpeak(mine, AlertMode.LIGHT_TEXT, 0))
-        assertFalse(VoiceRule().shouldSpeak(Notices.suggested(passengerHeat, 2f), AlertMode.SOUND, 0))
     }
 
     @Test
